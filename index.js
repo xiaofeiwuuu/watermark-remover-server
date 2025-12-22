@@ -16,7 +16,7 @@ app.use(express.json());
 app.use(cors());
 app.use(logger);
 
-const port = 80;
+const port = process.env.PORT || 9000;
 
 // 统一社交媒体解析接口
 app.post("/analyze", async (req, res) => {
