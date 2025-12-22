@@ -44,21 +44,78 @@ class DouyinParser {
 
       this.finalUrl = response.request.res.responseUrl || response.config.url;
       this.html = response.data;
-      
+
       console.log('最终URL:', this.finalUrl);
       console.log('HTML长度:', this.html.length);
-      
+
       const $ = cheerio.load(this.html);
       this.title = $('title').text() || '';
-      // console.log('页面标题:', this.title);
 
-      // 提取抖音数据
+      // 检测是否为 slides 类型
+      const isSlides = this.finalUrl.includes('/share/slides/') || this.finalUrl.includes('is_slides=1');
+
+      if (isSlides) {
+        console.log('检测到 slides 图片类型');
+        // 提取slides ID并尝试API获取
+        const slidesIdMatch = this.finalUrl.match(/\/slides\/(\d+)/);
+        if (slidesIdMatch) {
+          const success = await this.fetchSlidesDataFromAPI(slidesIdMatch[1]);
+          if (success) {
+            return this.toDict();
+          }
+        }
+      }
+
+      // 提取抖音数据（视频或其他类型）
       await this.extractDouyinData();
-      
+
       return this.toDict();
     } catch (error) {
       console.error('抖音解析错误:', error.message);
       throw error;
+    }
+  }
+
+  /**
+   * 通过API获取slides数据
+   */
+  async fetchSlidesDataFromAPI(slidesId) {
+    try {
+      console.log('通过API获取slides数据, ID:', slidesId);
+
+      const apiUrl = `https://www.douyin.com/aweme/v1/web/aweme/detail/`;
+      const headers = generatePlatformHeaders('douyin');
+      headers['Referer'] = `https://www.iesdouyin.com/share/slides/${slidesId}/`;
+
+      const response = await axios.get(apiUrl, {
+        params: {
+          aweme_id: slidesId,
+          aid: 1128,
+          device_platform: 'webapp',
+          pc_client_type: 1
+        },
+        headers,
+        timeout: 10000,
+        validateStatus: (status) => status < 500
+      });
+
+      if (response.data && response.data.aweme_detail) {
+        const item = response.data.aweme_detail;
+        this.description = item.desc || '';
+
+        // 提取图片
+        if (item.images && item.images.length > 0) {
+          console.log(`API返回 ${item.images.length} 张图片`);
+          this.getImageData(item.images);
+          return true;
+        }
+      }
+
+      console.log('API未返回slides数据');
+      return false;
+    } catch (error) {
+      console.warn('API获取slides失败:', error.message);
+      return false;
     }
   }
 
@@ -80,11 +137,19 @@ class DouyinParser {
             const dataText = content.split('window._ROUTER_DATA = ')[1];
             const routerData = JSON.parse(dataText);
             const loaderData = routerData.loaderData || {};
-            
+
+            console.log('loaderData keys:', Object.keys(loaderData));
+
             let dataDict = {};
-            
+
             // 判断是图集还是视频
-            if (loaderData['note_(id)']) {
+            if (loaderData['slides_(id)']) {
+              console.log('检测到 slides 类型');
+              dataDict = loaderData['slides_(id)'];
+            } else if (loaderData['slides_(id)/page']) {
+              console.log('检测到 slides/page 类型');
+              dataDict = loaderData['slides_(id)/page'];
+            } else if (loaderData['note_(id)']) {
               dataDict = loaderData['note_(id)'];
             } else if (loaderData['note_(id)/page']) {
               dataDict = loaderData['note_(id)/page'];
@@ -95,6 +160,7 @@ class DouyinParser {
             }
 
             console.log('找到_ROUTER_DATA数据');
+            console.log('dataDict keys:', Object.keys(dataDict));
             await this.getDictData(dataDict);
             found = true;
             break; // 跳出循环
@@ -147,22 +213,34 @@ class DouyinParser {
    */
   async getDictData(dataDict) {
     try {
+      console.log('dataDict 结构:', JSON.stringify(Object.keys(dataDict), null, 2));
+
       const videoInfoRes = dataDict.videoInfoRes || {};
       const itemList = videoInfoRes.item_list || [];
       const itemData = itemList[0] || {};
-      
+
+      console.log('itemData keys:', Object.keys(itemData));
+      console.log('itemData.images 存在:', !!itemData.images);
+      console.log('itemData.video 存在:', !!itemData.video);
+
       this.description = itemData.desc || '';
 
       // 获取图片数据
       const imageData = itemData.images || [];
       if (imageData.length > 0) {
+        console.log(`找到 ${imageData.length} 张图片`);
         this.getImageData(imageData);
+      } else {
+        console.log('未找到图片数据');
       }
 
       // 获取视频数据
       const videoData = itemData.video || {};
       if (Object.keys(videoData).length > 0) {
+        console.log('找到视频数据');
         await this.getVideoData(videoData);
+      } else {
+        console.log('未找到视频数据');
       }
     } catch (error) {
       console.warn('获取抖音数据失败:', error.message);
