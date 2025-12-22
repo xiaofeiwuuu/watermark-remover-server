@@ -30,10 +30,16 @@ class WechatParser {
       const html = response.data;
       const $ = cheerio.load(html);
       
-      // 提取文章基本信息
-      const title = $('#activity-name').text().trim() || $('h1.rich_media_title').text().trim();
-      const author = $('.rich_media_meta_text').first().text().trim() || $('.wx_follow_nickname').text().trim();
-      const publishTime = $('.rich_media_meta_text').eq(1).text().trim();
+      // 提取文章基本信息（优先使用可靠的选择器）
+      const title = $('meta[property="og:title"]').attr('content')
+        || $('#activity-name').text().trim()
+        || $('h1.rich_media_title').text().trim();
+
+      const author = $('#js_name').text().trim()
+        || $('.wx_follow_nickname').text().trim()
+        || $('.rich_media_meta_text').first().text().trim();
+
+      const publishTime = this.extractPublishTime(html, $);
       
       // 检测是否是轮播图文章
       const isSwiper = html.includes('has-related-image') || html.includes('share_media_swiper');
@@ -194,11 +200,11 @@ class WechatParser {
    */
   getContentImages($) {
     const images = [];
-    
+
     $('#js_content img').each((index, element) => {
-      const src = $(element).attr('src') || $(element).attr('data-src');
+      // 优先取 data-src（懒加载），再取 src
+      const src = $(element).attr('data-src') || $(element).attr('src');
       if (src && src.includes('mmbiz.qpic.cn')) {
-        // 跳过头像图片
         const className = $(element).attr('class') || '';
         if (!className.includes('avatar') && !className.includes('head')) {
           images.push({
@@ -209,8 +215,40 @@ class WechatParser {
         }
       }
     });
-    
+
     return images;
+  }
+
+  /**
+   * 提取发布时间
+   */
+  extractPublishTime(html, $) {
+    // 方法1: 从页面脚本变量提取 (ct = create_time)
+    const ctMatch = html.match(/var\s+ct\s*=\s*"?(\d+)"?/);
+    if (ctMatch) {
+      const timestamp = parseInt(ctMatch[1]) * 1000;
+      return new Date(timestamp).toISOString().split('T')[0];
+    }
+
+    // 方法2: 从 createTime 变量提取
+    const createTimeMatch = html.match(/createTime\s*=\s*'([^']+)'/);
+    if (createTimeMatch) {
+      return createTimeMatch[1];
+    }
+
+    // 方法3: 从 publish_time 元素
+    const publishTime = $('#publish_time').text().trim();
+    if (publishTime) {
+      return publishTime;
+    }
+
+    // 方法4: 从 meta 标签
+    const articleTime = $('meta[property="article:published_time"]').attr('content');
+    if (articleTime) {
+      return articleTime.split('T')[0];
+    }
+
+    return '';
   }
 }
 
